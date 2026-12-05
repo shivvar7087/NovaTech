@@ -1,6 +1,6 @@
 import time
 import io
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, UploadFile, File, HTTPException, Header
 from typing import Dict, Any, List
 
 from app.schemas import (
@@ -9,16 +9,24 @@ from app.schemas import (
     DatasetSummary,
     UploadResponse
 )
-from app.data_loader import data_loader
+from app.data_loader import dataset_registry
 from app.analysis_engine import AnalysisEngine
 from app.gemma_service import gemma_service
 
 router = APIRouter()
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+
+
+def get_loader(dataset_id: str = Header(default=None, alias="X-Dataset-Id")):
+    loader = dataset_registry.get(dataset_id)
+    if loader is None:
+        raise HTTPException(status_code=404, detail="Dataset session expired. Upload the file again.")
+    return loader
 
 @router.get("/health")
-async def health_check():
+async def health_check(dataset_id: str = Header(default=None, alias="X-Dataset-Id")):
     ollama_ok = gemma_service.is_ollama_available()
-    summary = data_loader.get_summary()
+    summary = get_loader(dataset_id).get_summary()
     return {
         "status": "healthy",
         "backend": "FastAPI",
@@ -30,37 +38,41 @@ async def health_check():
     }
 
 @router.get("/dataset/summary", response_model=DatasetSummary)
-async def get_dataset_summary():
-    return data_loader.get_summary()
+async def get_dataset_summary(dataset_id: str = Header(default=None, alias="X-Dataset-Id")):
+    return get_loader(dataset_id).get_summary()
 
 @router.get("/dataset/sample")
-async def get_dataset_sample(limit: int = 15):
+async def get_dataset_sample(limit: int = 15, dataset_id: str = Header(default=None, alias="X-Dataset-Id")):
+    loader = get_loader(dataset_id)
     return {
-        "records": data_loader.get_sample_records(limit=limit),
-        "filename": data_loader.current_filename
+        "records": loader.get_sample_records(limit=max(0, min(limit, 5000))),
+        "filename": loader.current_filename
     }
 
 @router.get("/buildings")
-async def get_buildings():
-    summary = data_loader.get_summary()
+async def get_buildings(dataset_id: str = Header(default=None, alias="X-Dataset-Id")):
+    summary = get_loader(dataset_id).get_summary()
     return {"buildings": summary.buildings}
 
 @router.post("/dataset/upload", response_model=UploadResponse)
 async def upload_dataset(file: UploadFile = File(...)):
-    if not file.filename.lower().endswith(".csv"):
+    if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="Only CSV files are accepted.")
 
     try:
-        contents = await file.read()
+        contents = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(contents) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="CSV uploads are limited to 25 MB.")
         buffer = io.BytesIO(contents)
-        success = data_loader.load_from_csv(buffer, filename=file.filename)
-        if not success:
+        dataset_id = dataset_registry.load_upload(buffer, filename=file.filename)
+        if not dataset_id:
             raise HTTPException(status_code=400, detail="Could not parse or validate the uploaded CSV.")
 
-        summary = data_loader.get_summary()
+        summary = dataset_registry.get(dataset_id).get_summary()
         return UploadResponse(
             status="success",
             message=f"Dataset '{file.filename}' successfully loaded with {summary.total_records} records.",
+            dataset_id=dataset_id,
             summary=summary
         )
     except HTTPException:
@@ -69,8 +81,9 @@ async def upload_dataset(file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
 
 @router.post("/dataset/reset")
-async def reset_dataset():
-    data_loader.load_default()
+async def reset_dataset(dataset_id: str = Header(default=None, alias="X-Dataset-Id")):
+    dataset_registry.reset(dataset_id)
+    from app.data_loader import data_loader
     summary = data_loader.get_summary()
     return {
         "status": "success",
@@ -79,15 +92,16 @@ async def reset_dataset():
     }
 
 @router.post("/query", response_model=QueryResponse)
-async def process_query(req: QueryRequest):
+async def process_query(req: QueryRequest, dataset_id: str = Header(default=None, alias="X-Dataset-Id")):
     start_time = time.time()
     
     # 1. Fetch current DataFrame & Buildings
-    df = data_loader.get_dataframe()
+    loader = get_loader(dataset_id)
+    df = loader.get_dataframe()
     if df is None or df.empty:
         raise HTTPException(status_code=400, detail="No active dataset available.")
     
-    summary = data_loader.get_summary()
+    summary = loader.get_summary()
     available_buildings = summary.buildings
 
     # 2. Gemma AI Model interprets the question (NO calculation)

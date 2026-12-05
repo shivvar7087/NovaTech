@@ -54,7 +54,7 @@
       <rect width="220" height="60" rx="6" fill="#0f172a" stroke="#334155" stroke-width="1"/>
       <text x="12" y="20" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" fill="#f1f5f9">🎯 Answer Card &amp; Table</text>
       <text x="12" y="36" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#94a3b8">Highlighted KPI &amp; audit caveats</text>
-      <text x="12" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="9" fill="#10b981">Zero client-side calculations</text>
+      <text x="12" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="9" fill="#10b981">Browser fallback available</text>
     </g>
   </g>
 
@@ -125,7 +125,7 @@
       <text x="12" y="54" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#cbd5e1">• Facility Rankings &amp; Shares</text>
       <text x="12" y="70" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#cbd5e1">• Delta &amp; % Comparisons</text>
       <text x="12" y="86" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10" fill="#cbd5e1">• Daily Time-series trends</text>
-      <text x="12" y="112" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="9" fill="#34d399">✓ 100% Certified Numerical Accuracy</text>
+      <text x="12" y="112" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="9" fill="#34d399">✓ Deterministic numeric calculations</text>
     </g>
   </g>
 

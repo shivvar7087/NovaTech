@@ -76,14 +76,18 @@ class AnalysisEngine:
             elif "weekday" in intent.time_frame.lower():
                 working_df = working_df[working_df["is_weekend"].astype(str).str.lower() == "false"]
 
-        # If filtering emptied the dataframe, revert to base to prevent crashes
         if working_df.empty:
-            working_df = df.copy()
+            reason = "No rows matched the requested location and time filters."
+            return VerifiedResult(
+                metric_name=AnalysisEngine._label(metric), primary_value=0.0, formatted_value="0",
+                unit=unit, summary_statement=reason, supporting_records=[],
+                caveats=["No values were calculated because the selected filters matched no records."]
+            )
 
         # Route by intent type
         if intent.intent_type == "comparison":
             if len(intent.target_buildings) >= 2 and group_col:
-                return AnalysisEngine._analyze_comparison(df, intent, metric, unit)
+                return AnalysisEngine._analyze_comparison(working_df, intent, metric, unit)
             result = AnalysisEngine._analyze_total(working_df, intent, metric, unit)
             result.caveats.append("Two matching locations were not identified, so a direct comparison could not be computed.")
             return result
@@ -242,7 +246,7 @@ class AnalysisEngine:
         )
 
         caveats = [
-            f"Rankings reflect cumulative aggregate of all recorded intervals.",
+            f"Rankings reflect {aggregation} values for the selected records.",
             f"Difference between top ({top_building}) and lowest ({bottom_building}) is {top_val - bottom_val:,.2f} {unit}."
         ]
 
@@ -276,6 +280,12 @@ class AnalysisEngine:
 
         df1 = df[df[group_col].astype(str).str.lower() == b1.lower()]
         df2 = df[df[group_col].astype(str).str.lower() == b2.lower()]
+        if df1.empty or df2.empty:
+            return VerifiedResult(
+                metric_name=f"{b1} vs {b2}", primary_value=0.0, formatted_value="Unavailable", unit=unit,
+                summary_statement="A direct comparison could not be computed because one or both locations have no matching records.",
+                caveats=[f"Matching records: {b1}={len(df1)}, {b2}={len(df2)}."]
+            )
 
         aggregation = AnalysisEngine._aggregation(metric)
         val1 = (float(df1[metric].mean()) if df1[metric].notna().any() else 0.0) if aggregation == "mean" and not df1.empty else (float(df1[metric].sum()) if not df1.empty else 0.0)

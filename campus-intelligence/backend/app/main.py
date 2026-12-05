@@ -38,8 +38,7 @@ allowed_origins = [orig.strip() for orig in cors_env.split(",") if orig.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins if allowed_origins else ["*"],
-    allow_origin_regex=r"https?://.*",
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -96,30 +95,6 @@ async def get_sitemap(request: Request):
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
   </url>
-  <url>
-    <loc>{domain}/upload</loc>
-    <lastmod>2026-10-28</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>{domain}/ask</loc>
-    <lastmod>2026-10-28</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>{domain}/insights</loc>
-    <lastmod>2026-10-28</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>{domain}/reports</loc>
-    <lastmod>2026-10-28</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
 </urlset>"""
     return Response(content=content, media_type="application/xml")
 
@@ -144,8 +119,13 @@ if os.path.exists(frontend_dist) and os.path.exists(os.path.join(frontend_dist, 
         if full_path.startswith("api") or full_path.startswith("docs") or full_path.startswith("redoc") or full_path == "openapi.json":
             from fastapi import HTTPException
             raise HTTPException(status_code=404, detail="Not Found")
-        file_path = os.path.join(frontend_dist, full_path)
-        if os.path.isfile(file_path):
+        root_path = os.path.realpath(frontend_dist)
+        file_path = os.path.realpath(os.path.join(root_path, full_path))
+        try:
+            is_inside_frontend = os.path.commonpath([root_path, file_path]) == root_path
+        except ValueError:
+            is_inside_frontend = False
+        if is_inside_frontend and os.path.isfile(file_path):
             return FileResponse(file_path)
         return FileResponse(os.path.join(frontend_dist, "index.html"))
 else:

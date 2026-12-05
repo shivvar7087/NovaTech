@@ -16,8 +16,11 @@ if backend_dir not in sys.path:
 
 from fastapi.testclient import TestClient
 from app.main import app
+from app.gemma_service import gemma_service
 
 def run_all_tests():
+    # Keep parser expectations repeatable even when an Ollama daemon is running locally.
+    gemma_service.is_ollama_available = lambda: False
     client = TestClient(app)
 
     print("=" * 60)
@@ -78,6 +81,8 @@ def run_all_tests():
         q_data = res.json()
         intent = q_data["intent"]["intent_type"]
         metric = q_data["intent"]["metric"]
+        assert intent == expected_intent, f"Expected intent {expected_intent}, got {intent} for '{q}'"
+        assert metric == expected_metric, f"Expected metric {expected_metric}, got {metric} for '{q}'"
         val = q_data["verified_result"]["formatted_value"]
         unit = q_data["verified_result"]["unit"]
         summary = q_data["verified_result"]["summary_statement"]
@@ -95,31 +100,48 @@ def run_all_tests():
 
     print("\n[TEST 7] Testing Custom Dataset Upload and Reset")
     test_csv = (
-        "timestamp,building,kwh_usage,cost_usd,peak_demand_kw\n"
-        "2026-10-01 10:00:00,Bioengineering Lab,340.5,47.6,410.0\n"
-        "2026-10-01 11:00:00,Bioengineering Lab,380.0,53.2,460.0\n"
-        "2026-10-01 10:00:00,Computer Science Hub,520.0,72.8,630.0\n"
-        "2026-10-01 11:00:00,Computer Science Hub,590.2,82.6,710.0\n"
+        "timestamp,building,kwh_usage,cost_usd,peak_demand_kw,is_weekend\n"
+        "2026-10-01 10:00:00,Bioengineering Lab,340.5,47.6,410.0,True\n"
+        "2026-10-01 11:00:00,Bioengineering Lab,380.0,53.2,460.0,False\n"
+        "2026-10-01 10:00:00,Computer Science Hub,520.0,72.8,630.0,True\n"
+        "2026-10-01 11:00:00,Computer Science Hub,590.2,82.6,710.0,False\n"
     )
     files = {"file": ("october_custom.csv", io.BytesIO(test_csv.encode("utf-8")), "text/csv")}
     res = client.post("/api/dataset/upload", files=files)
     assert res.status_code == 200, f"Upload failed: {res.text}"
     upload_res = res.json()
     assert upload_res["summary"]["total_records"] == 4, "Upload row count mismatch"
+    assert upload_res["dataset_id"], "Upload did not create a dataset session"
+    dataset_headers = {"X-Dataset-Id": upload_res["dataset_id"]}
     print(f"   [PASS] Upload Successful: Loaded '{upload_res['summary']['filename']}' with {upload_res['summary']['total_records']} rows.")
+    untouched_default = client.get("/api/dataset/summary").json()
+    assert untouched_default["filename"] == "campus_electricity.csv" and untouched_default["total_records"] == 360
 
     # Query uploaded dataset
-    res = client.post("/api/query", json={"question": "Which building consumes the most electricity?"})
+    res = client.post("/api/query", json={"question": "Which building consumes the most electricity?"}, headers=dataset_headers)
     assert res.status_code == 200
     q_data = res.json()
     print(f"   [PASS] Query on uploaded dataset verified: {q_data['verified_result']['metric_name']} -> {q_data['verified_result']['formatted_value']} {q_data['verified_result']['unit']}")
 
+    res = client.post(
+        "/api/query",
+        json={"question": "Compare Bioengineering Lab and Computer Science Hub on weekends"},
+        headers=dataset_headers,
+    )
+    assert res.status_code == 200, f"Filtered comparison failed: {res.text}"
+    filtered_result = res.json()["verified_result"]
+    assert "1 records for building 'Bioengineering Lab'" in filtered_result["caveats"][0]
+    assert "1 records for building 'Computer Science Hub'" in filtered_result["caveats"][0]
+
     # Reset back to default
-    res = client.post("/api/dataset/reset")
+    res = client.post("/api/dataset/reset", headers=dataset_headers)
     assert res.status_code == 200, "Reset failed"
+    assert client.get("/api/dataset/summary", headers=dataset_headers).status_code == 404, "Reset did not invalidate the uploaded dataset session"
     summary_after_reset = client.get("/api/dataset/summary").json()
     assert summary_after_reset["filename"] == "campus_electricity.csv", "Reset filename mismatch"
     assert summary_after_reset["total_records"] == 360, "Reset records count mismatch"
+    default_summary = client.get("/api/dataset/summary").json()
+    assert default_summary["total_records"] == 360, "An uploaded dataset changed the shared default dataset"
     print(f"   [PASS] Reset Successful: Restored '{summary_after_reset['filename']}' ({summary_after_reset['total_records']} rows).")
 
     print("\n" + "=" * 60)

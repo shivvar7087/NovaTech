@@ -92,4 +92,5 @@ class DatasetSummary(BaseSchema):
 class UploadResponse(BaseSchema):
     status: str = "success"
     message: str = "Dataset successfully loaded"
+    dataset_id: Optional[str] = None
     summary: DatasetSummary = Field(default_factory=DatasetSummary)

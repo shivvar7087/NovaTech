@@ -9,6 +9,9 @@ except ImportError:
     pass
 
 import re
+import threading
+import time
+import uuid
 import pandas as pd
 from typing import Optional, Dict, Any, List
 from app.schemas import DatasetSummary
@@ -91,10 +94,11 @@ def primary_metric_for(df: pd.DataFrame) -> str:
     return columns[0]
 
 class DataLoader:
-    def __init__(self):
+    def __init__(self, load_default: bool = True):
         self.df: Optional[pd.DataFrame] = None
         self.current_filename: str = "campus_electricity.csv"
-        self.load_default()
+        if load_default:
+            self.load_default()
 
     def load_default(self) -> bool:
         if os.path.exists(DEFAULT_CSV_PATH):
@@ -229,4 +233,52 @@ class DataLoader:
 
 # Singleton instance
 data_loader = DataLoader()
+
+
+class DatasetRegistry:
+    """Keep uploaded datasets isolated by opaque, per-browser dataset IDs."""
+
+    def __init__(self, default_loader: DataLoader):
+        self.default_loader = default_loader
+        self._datasets: Dict[str, tuple[float, DataLoader]] = {}
+        self._lock = threading.RLock()
+        self._ttl_seconds = 6 * 60 * 60
+        self._max_datasets = 32
+
+    def get(self, dataset_id: Optional[str] = None) -> Optional[DataLoader]:
+        if not dataset_id:
+            return self.default_loader
+        with self._lock:
+            entry = self._datasets.get(dataset_id)
+            if entry is None:
+                return None
+            created_at, loader = entry
+            if time.time() - created_at > self._ttl_seconds:
+                self._datasets.pop(dataset_id, None)
+                return None
+            return loader
+
+    def load_upload(self, file_path_or_buffer, filename: str) -> Optional[str]:
+        loader = DataLoader(load_default=False)
+        if not loader.load_from_csv(file_path_or_buffer, filename=filename):
+            return None
+        dataset_id = uuid.uuid4().hex
+        with self._lock:
+            now = time.time()
+            expired = [key for key, (created_at, _) in self._datasets.items() if now - created_at > self._ttl_seconds]
+            for key in expired:
+                self._datasets.pop(key, None)
+            while len(self._datasets) >= self._max_datasets:
+                oldest = min(self._datasets, key=lambda key: self._datasets[key][0])
+                self._datasets.pop(oldest, None)
+            self._datasets[dataset_id] = (now, loader)
+        return dataset_id
+
+    def reset(self, dataset_id: Optional[str]) -> None:
+        if dataset_id:
+            with self._lock:
+                self._datasets.pop(dataset_id, None)
+
+
+dataset_registry = DatasetRegistry(data_loader)
 

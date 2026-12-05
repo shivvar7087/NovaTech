@@ -14,7 +14,7 @@
 
 **Campus Resource Intelligence Platform** is an enterprise-grade AI analytics and facility intelligence dashboard designed to turn raw campus resource telemetry into actionable, evidence-backed operational decisions. 
 
-It pairs an executive gradient-accented React 18 interface with a high-performance FastAPI backend, **100% deterministic Python Pandas mathematical verification**, and Google **Gemma 4** natural-language intent parsing via Ollama.
+It pairs a React 18 interface with a FastAPI backend, deterministic Pandas calculations, and optional Google **Gemma 4** question interpretation via Ollama.
 
 ---
 
@@ -24,12 +24,12 @@ It pairs an executive gradient-accented React 18 interface with a high-performan
 
 ## 🌟 Key Highlights
 
-- **Guaranteed Zero-Hallucination Architecture**: Gemma 4 interprets natural language intent and synthesizes executive briefings, while Python Pandas computes 100% of arithmetic, sums, averages, comparisons, and rankings directly from timestamped telemetry.
-- **Dynamic Reactive CSV Engine**: Upload **any** CSV dataset (electricity, water, HVAC, student occupancy, solar generation, indoor air quality). The entire platform dynamically adapts its KPIs, charts, hotspots, rankings, and suggested questions to the active file's columns and entities.
+- **Verified Calculation Pipeline**: Gemma 4 can interpret questions and draft explanations; Python Pandas computes backend arithmetic, sums, averages, comparisons, and rankings from telemetry. Generated explanations should still be reviewed.
+- **Dynamic CSV Engine**: Upload CSV datasets up to 25 MB. Uploaded datasets are isolated by browser session in backend memory and expire after six hours. KPIs, charts, rankings, and suggested questions adapt to detected columns and entities.
 - **Modern Executive UI**: Featuring the deep navy (`#101a39`), royal purple (`#6958f5`), electric teal (`#29c9c1`), and mint palette with **DM Sans** and **Manrope** typography, smooth micro-interactions, and instant **Light / Dark mode** switching.
 - **5 Focused Workspaces**:
   1. **❖ Dashboard**: High-level executive overview, 4 dynamic KPI cards, interactive Recharts Area trend with interval & metric selectors, Recharts Donut distribution, live resource hotspots, AI insight of the day, and Quick Ask bar.
-  2. **⇧ Upload Data**: Drag-and-drop file ingestion (CSV, XLSX, JSON), 4 benchmark sample datasets (`⚡ Electricity`, `💧 Water`, `♙ Student Services`, `▧ Campus Infrastructure`), Data readiness checklist, and raw data preview table with in-table search.
+  2. **⇧ Upload Data**: Drag-and-drop CSV ingestion, 4 sample datasets (`⚡ Electricity`, `💧 Water`, `♙ Student Services`, `▧ Campus Infrastructure`), data readiness checklist, and raw data preview table with in-table search.
   3. **✳ Ask Campus AI**: Natural language query console with suggested question chips that auto-adapt to the active CSV, 4-step reasoning audit trail, interactive `AnswerCard`, multi-chart format switcher (📊 Bar, 📉 Area, 📈 Line, 🥧 Pie), and verified supporting meter records table.
   4. **▥ Detailed Insights**: 4-tab interactive switcher (**Overview**, **Trends**, **Comparison**, **Recommendations**), dynamic ranking index with gradient progress bars, and actionable recommendation cards with direct `[Analyze with AI ↗]` buttons.
   5. **▤ Reports & Export**: Full telemetry KPI metrics, facility comparison bar chart, dynamic facility summary table with 1-click query rows, working **"Export CSV ↓"** and **"Download summary ↓"** buttons.
@@ -59,8 +59,8 @@ It pairs an executive gradient-accented React 18 interface with a high-performan
                     ▼                                     ▼
 ┌───────────────────────────────────────┐ ┌───────────────────────────────────┐
 │         Gemma 4 (Local Ollama)        │ │       Deterministic Engine        │
-│   • Intent & Entity Extraction        │ │   • 100% Python Pandas Math       │
-│   • Metric & Filter Classification    │ │   • Zero Hallucination Risk       │
+│   • Intent & Entity Extraction        │ │   • Pandas Aggregations       │
+│   • Metric & Filter Classification    │ │   • Review AI-generated narrative       │
 │   • Executive Narrative Synthesis     │ │   • In-Memory Telemetry Aggs      │
 └───────────────────────────────────────┘ └───────────────────────────────────┘
 ```
@@ -219,6 +219,8 @@ All backend API routes are prefixed under `/api`:
 | `/api/dataset/reset` | `POST` | Resets the active dataset to bundled `campus_electricity.csv` |
 | `/api/query` | `POST` | Natural language question parsing with verified mathematical proof |
 
+An upload response includes a `dataset_id`. Send it as the `X-Dataset-Id` header on later summary, sample, building, health, and query requests to keep that dataset isolated from other browsers. Uploaded datasets are held in memory for up to six hours; the bundled dataset is used when the header is omitted.
+
 #### Example Query Request
 ```bash
 curl -X POST "http://localhost:8000/api/query" \
@@ -255,10 +257,10 @@ The repository includes [`render.yaml`](./render.yaml) and [`build.sh`](./build.
 
 ## 🛡️ Verification Principle & Auditing
 
-The system enforces a strict boundary between language models and calculations:
-1. **No LLM Math**: Gemma 4 is never asked to perform arithmetic.
-2. **Deterministic Pandas Execution**: Calculations are evaluated in-memory using vector aggregations.
-3. **Auditable Evidence**: Every answer response includes the verified numerical calculation, comparison summaries, caveats, interactive Recharts visualization, and raw meter interval rows for stakeholder review.
+The system separates language-model interpretation from backend calculations:
+1. **No LLM Math**: Gemma 4 is prompted to interpret intent and is not used for arithmetic.
+2. **Deterministic Backend Execution**: Backend calculations use Pandas aggregations.
+3. **Reviewable Evidence**: Answers include calculated values, caveats, charts, and supporting records. AI-generated wording can still be inaccurate and should be checked against those values.
 
 ---
 

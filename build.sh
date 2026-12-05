@@ -10,7 +10,7 @@ pip install -r campus-intelligence/backend/requirements.txt
 
 echo "⚛️ 2/2 Building React frontend assets..."
 cd campus-intelligence/frontend
-npm install
+npm ci
 npm run build
 cd ../..
 

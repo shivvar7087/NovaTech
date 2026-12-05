@@ -9,6 +9,17 @@ export function normalizeApiBase(url) {
   return cleaned;
 }
 
+const DATASET_ID_KEY = 'campus-dataset-id';
+
+export function getDatasetId() {
+  return typeof window === 'undefined' ? null : window.localStorage.getItem(DATASET_ID_KEY);
+}
+
+function datasetHeaders(extra = {}) {
+  const id = getDatasetId();
+  return id ? { ...extra, 'X-Dataset-Id': id } : extra;
+}
+
 export function getApiBase() {
   if (typeof window !== 'undefined') {
     const override = window.localStorage.getItem('CAMPUS_API_BASE');
@@ -43,28 +54,31 @@ async function handleResponse(res, fallbackMessage) {
   }
   if (!res.ok) {
     const errData = await res.json().catch(() => ({}));
+    if (res.status === 404 && String(errData.detail || '').includes('Dataset session expired')) {
+      if (typeof window !== 'undefined') window.localStorage.removeItem(DATASET_ID_KEY);
+    }
     throw new Error(errData.detail || fallbackMessage || `HTTP ${res.status}`);
   }
   return res.json();
 }
 
 export async function fetchHealth() {
-  const res = await fetch(`${getApiBase()}/health`);
+  const res = await fetch(`${getApiBase()}/health`, { headers: datasetHeaders() });
   return handleResponse(res, 'Backend health check failed');
 }
 
 export async function fetchDatasetSummary() {
-  const res = await fetch(`${getApiBase()}/dataset/summary`);
+  const res = await fetch(`${getApiBase()}/dataset/summary`, { headers: datasetHeaders() });
   return handleResponse(res, 'Failed to fetch dataset summary');
 }
 
 export async function fetchDatasetSample(limit = 15) {
-  const res = await fetch(`${getApiBase()}/dataset/sample?limit=${limit}`);
+  const res = await fetch(`${getApiBase()}/dataset/sample?limit=${limit}`, { headers: datasetHeaders() });
   return handleResponse(res, 'Failed to fetch sample records');
 }
 
 export async function fetchBuildings() {
-  const res = await fetch(`${getApiBase()}/buildings`);
+  const res = await fetch(`${getApiBase()}/buildings`, { headers: datasetHeaders() });
   return handleResponse(res, 'Failed to fetch buildings list');
 }
 
@@ -73,22 +87,30 @@ export async function uploadDatasetFile(file) {
   formData.append('file', file);
   const res = await fetch(`${getApiBase()}/dataset/upload`, {
     method: 'POST',
+    headers: datasetHeaders(),
     body: formData,
   });
-  return handleResponse(res, 'Failed to upload dataset');
+  const result = await handleResponse(res, 'Failed to upload dataset');
+  if (result.dataset_id && typeof window !== 'undefined') {
+    window.localStorage.setItem(DATASET_ID_KEY, result.dataset_id);
+  }
+  return result;
 }
 
 export async function resetDataset() {
   const res = await fetch(`${getApiBase()}/dataset/reset`, {
     method: 'POST',
+    headers: datasetHeaders(),
   });
-  return handleResponse(res, 'Failed to reset dataset');
+  const result = await handleResponse(res, 'Failed to reset dataset');
+  if (typeof window !== 'undefined') window.localStorage.removeItem(DATASET_ID_KEY);
+  return result;
 }
 
 export async function submitQuery(question, buildingFilter = null) {
   const res = await fetch(`${getApiBase()}/query`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: datasetHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({
       question,
       building_filter: buildingFilter || null,

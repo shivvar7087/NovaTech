@@ -13,7 +13,11 @@ export default function UploadPanel({ datasetSummary, onDatasetUpdated, onPrevie
 
   const handleFileChange = async (file) => {
     if (!file) return;
-    if (!file.name.endsWith('.csv')) {
+    if (file.size > 25 * 1024 * 1024) {
+      setErrorMsg('CSV files are limited to 25 MB.');
+      return;
+    }
+    if (!file.name.toLowerCase().endsWith('.csv')) {
       setErrorMsg('Please upload a valid CSV file.');
       return;
     }

@@ -31,6 +31,78 @@ import {
   setApiBaseOverride
 } from './services/api';
 
+function makeClientSummary(records, filename) {
+  const keys = Object.keys(records[0] || {});
+  const metricColumns = keys.filter((key) => records.some((row) => row[key] !== '' && row[key] != null && Number.isFinite(Number(row[key]))));
+  const entityColumn = keys.find((key) => ['building', 'facility', 'zone', 'location', 'department', 'site'].includes(key));
+  const primaryMetric = ['kwh_usage', 'water_liters', 'occupancy_count', 'hvac_power_kw'].find((key) => metricColumns.includes(key)) || metricColumns[0] || 'record_count';
+  const values = records.map((row) => Number(row[primaryMetric])).filter(Number.isFinite);
+  const primaryAggregation = isAverageMetric(primaryMetric) ? 'mean' : 'sum';
+  const buildings = entityColumn ? [...new Set(records.map((row) => row[entityColumn]).filter(Boolean).map(String))].sort() : [];
+  const sum = (key) => records.reduce((total, row) => total + (Number(row[key]) || 0), 0);
+  return {
+    filename, total_records: records.length, buildings, columns: keys, metric_columns: metricColumns,
+    primary_metric: primaryMetric, entity_column: entityColumn,
+    primary_total: primaryAggregation === 'mean' ? (values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0) : values.reduce((a, b) => a + b, 0),
+    primary_average: values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0,
+    primary_unit: /kwh/i.test(primaryMetric) ? 'kWh' : /kw/i.test(primaryMetric) ? 'kW' : /liter|litre/i.test(primaryMetric) ? 'L' : /cost|usd|price|spend/i.test(primaryMetric) ? '$' : /occupancy|people|student|attendance/i.test(primaryMetric) ? 'people' : /ppm|ppb/i.test(primaryMetric) ? 'ppm' : /aqi|index/i.test(primaryMetric) ? 'index' : /temp/i.test(primaryMetric) ? '°C' : 'units',
+    primary_aggregation: primaryAggregation, missing_primary_values: records.length - values.length,
+    missing_date_values: records.filter((row) => !row.timestamp && !row.date).length,
+    total_kwh: sum('kwh_usage'), avg_kwh: records.length ? sum('kwh_usage') / records.length : 0,
+    total_cost: sum('cost_usd')
+  };
+}
+
+function recordsToCsv(records) {
+  if (!records.length) return '';
+  const headers = Object.keys(records[0]);
+  const quote = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`;
+  return [headers.map(quote).join(','), ...records.map((row) => headers.map((header) => quote(row[header])).join(','))].join('\r\n');
+}
+
+function isAverageMetric(metric) {
+  return /aqi|pm25|air_quality|co2|temperature|humidity|concentration|index|score|decibel|noise_level/i.test(metric);
+}
+
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (quoted) {
+      if (char === '"' && text[i + 1] === '"') { cell += '"'; i += 1; }
+      else if (char === '"') quoted = false;
+      else cell += char;
+    } else if (char === '"' && cell.length === 0) quoted = true;
+    else if (char === ',') { row.push(cell); cell = ''; }
+    else if (char === '\n' || char === '\r') {
+      if (char === '\r' && text[i + 1] === '\n') i += 1;
+      row.push(cell); rows.push(row); row = []; cell = '';
+    } else cell += char;
+  }
+  if (cell.length || row.length) { row.push(cell); rows.push(row); }
+  if (quoted) throw new Error('CSV contains an unclosed quoted field.');
+  const normalize = (value) => value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  const headers = (rows.shift() || []).map(normalize);
+  if (!headers.length || new Set(headers).size !== headers.length) throw new Error('CSV headers are empty or duplicated.');
+  const records = rows.filter((values) => values.some((value) => value.trim() !== '')).map((values) => {
+    const record = {};
+    headers.forEach((header, index) => {
+      const raw = (values[index] ?? '').trim();
+      const cleaned = raw.replace(/,/g, '').replace(/[^0-9eE+.-]/g, '');
+      const number = Number(cleaned);
+      record[header] = raw !== '' && cleaned !== '' && Number.isFinite(number) ? number : raw;
+    });
+    return record;
+  });
+  if (records.length && !Object.keys(records[0]).some((key) => records.some((record) => Number.isFinite(Number(record[key])) && record[key] !== ''))) {
+    records.forEach((record) => { record.record_count = 1; });
+  }
+  return records;
+}
+
 const DONUT_COLORS = ['#6d5cf6', '#32c5d4', '#f4a644', '#7885a0'];
 
 // Built-in synthetic datasets for one-click testing
@@ -125,7 +197,7 @@ function generateInfrastructureDataset() {
   return records;
 }
 
-// Client-side zero-hallucination deterministic calculation fallback
+// Client-side calculation fallback used only when the API is unavailable.
 function computeClientVerifiedResult(question, records, datasetName) {
   if (!records || records.length === 0) {
     return {
@@ -150,10 +222,10 @@ function computeClientVerifiedResult(question, records, datasetName) {
   const keys = Object.keys(sample);
 
   // Grouping key (building, facility, zone)
-  const groupKey = keys.find((k) => ['building', 'facility', 'zone'].includes(k)) || keys[1];
+  const groupKey = keys.find((k) => ['building', 'facility', 'zone', 'location', 'department', 'site'].includes(k)) || null;
 
   // Numeric metric
-  const numericKeys = keys.filter((k) => typeof sample[k] === 'number');
+  const numericKeys = keys.filter((k) => records.some((r) => typeof r[k] === 'number' && Number.isFinite(r[k])));
   let chosenMetric = numericKeys[0] || 'records';
   for (const numKey of numericKeys) {
     if (q.includes(numKey.toLowerCase()) || q.includes(numKey.replace('_', ' ').toLowerCase())) {
@@ -168,19 +240,54 @@ function computeClientVerifiedResult(question, records, datasetName) {
   if (q.includes('occupan') && numericKeys.includes('occupancy_count')) chosenMetric = 'occupancy_count';
   if ((q.includes('wifi') || q.includes('wi-fi')) && numericKeys.includes('wifi_active_users')) chosenMetric = 'wifi_active_users';
 
+  let activeRecords = records;
+  const entityValues = groupKey ? [...new Set(records.map((record) => String(record[groupKey] || '')).filter(Boolean))] : [];
+  const mentionedEntities = entityValues.filter((entity) => q.includes(entity.toLowerCase()));
+  if (mentionedEntities.length && groupKey) {
+    const selected = new Set(mentionedEntities);
+    activeRecords = activeRecords.filter((record) => selected.has(String(record[groupKey] || '')));
+  }
+  if (q.includes('weekend') && keys.includes('is_weekend')) {
+    activeRecords = activeRecords.filter((record) => String(record.is_weekend).toLowerCase() === 'true');
+  } else if (q.includes('weekday') && keys.includes('is_weekend')) {
+    activeRecords = activeRecords.filter((record) => String(record.is_weekend).toLowerCase() === 'false');
+  }
+  if ((q.includes('off-peak') || q.includes('off peak') || q.includes('night')) && keys.includes('period')) {
+    activeRecords = activeRecords.filter((record) => String(record.period).toLowerCase() === 'off-peak');
+  } else if (q.includes('peak') && keys.includes('period')) {
+    activeRecords = activeRecords.filter((record) => String(record.period).toLowerCase() === 'peak');
+  }
+  if (!activeRecords.length) {
+    return {
+      question, intent: { intent_type: 'general', metric: chosenMetric },
+      verified_result: { metric_name: chosenMetric, primary_value: 0, formatted_value: '0', unit: '', summary_statement: 'No records match the requested filters.', caveats: ['No calculation was made because the filtered dataset is empty.'], supporting_records: [] },
+      explanation: 'No records matched the requested location or time period.', ai_provider: 'Local Calculation Engine', processing_time_ms: 1
+    };
+  }
+
   // Group totals
   const totalsByGroup = {};
-  records.forEach((r) => {
-    const grp = r[groupKey] || 'Unknown';
-    const val = Number(r[chosenMetric]) || 0;
+  const countsByGroup = {};
+  const validMetricValues = [];
+  activeRecords.forEach((r) => {
+    const grp = groupKey ? (r[groupKey] || 'Unknown') : 'All records';
+    const numericValue = Number(r[chosenMetric]);
+    if (!Number.isFinite(numericValue)) return;
+    const val = numericValue;
+    validMetricValues.push(val);
     totalsByGroup[grp] = (totalsByGroup[grp] || 0) + val;
+    countsByGroup[grp] = (countsByGroup[grp] || 0) + 1;
   });
 
-  const sortedGroups = Object.entries(totalsByGroup).sort((a, b) => b[1] - a[1]);
-  const totalVal = Object.values(totalsByGroup).reduce((acc, v) => acc + v, 0);
-  const avgVal = totalVal / (records.length || 1);
+  const meanMetric = isAverageMetric(chosenMetric);
+  const sortedGroups = Object.entries(totalsByGroup)
+    .map(([name, total]) => [name, meanMetric ? total / countsByGroup[name] : total])
+    .sort((a, b) => b[1] - a[1]);
+  const metricSum = validMetricValues.reduce((acc, value) => acc + value, 0);
+  const totalVal = meanMetric ? (validMetricValues.length ? metricSum / validMetricValues.length : 0) : metricSum;
+  const avgVal = validMetricValues.length ? metricSum / validMetricValues.length : 0;
 
-  let unit = chosenMetric.includes('cost') ? '$' : chosenMetric.includes('kwh') ? 'kWh' : chosenMetric.includes('kw') ? 'kW' : chosenMetric.includes('liter') ? 'L' : '';
+  let unit = chosenMetric.includes('cost') ? '$' : chosenMetric.includes('kwh') ? 'kWh' : chosenMetric.includes('kw') ? 'kW' : chosenMetric.includes('liter') ? 'L' : /occupancy|people|student|attendance/i.test(chosenMetric) ? 'people' : /aqi|index/i.test(chosenMetric) ? 'index' : '';
   let intentType = 'total';
   let formattedVal = '';
   let summary = '';
@@ -195,9 +302,12 @@ function computeClientVerifiedResult(question, records, datasetName) {
     intentType = 'average';
     formattedVal = `${avgVal.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
     summary = `The average ${chosenMetric.replace('_', ' ')} across all recorded intervals is ${formattedVal} ${unit}.`;
-  } else if (q.includes('compare')) {
+  } else if (q.includes('compare') || (mentionedEntities.length >= 2)) {
     intentType = 'comparison';
-    formattedVal = sortedGroups.slice(0, 2).map((g) => `${g[0]}: ${g[1].toLocaleString()} ${unit}`).join(' vs ');
+    const comparisonGroups = mentionedEntities.length >= 2
+      ? sortedGroups.filter(([name]) => mentionedEntities.includes(name)).slice(0, 2)
+      : sortedGroups.slice(0, 2);
+    formattedVal = comparisonGroups.map((g) => `${g[0]}: ${g[1].toLocaleString()} ${unit}`).join(' vs ');
     summary = `Comparative analysis: ${formattedVal}.`;
   } else if (q.includes('rank')) {
     intentType = 'ranking';
@@ -206,7 +316,7 @@ function computeClientVerifiedResult(question, records, datasetName) {
   } else {
     intentType = 'total';
     formattedVal = `${totalVal.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
-    summary = `Total aggregated ${chosenMetric.replace('_', ' ')} across the campus is ${formattedVal} ${unit}.`;
+    summary = `${meanMetric ? 'Average' : 'Total'} ${chosenMetric.replace('_', ' ')} across the selected records is ${formattedVal} ${unit}.`;
   }
 
   const chartData = sortedGroups.slice(0, 8).map(([name, value]) => ({
@@ -219,7 +329,7 @@ function computeClientVerifiedResult(question, records, datasetName) {
     intent: {
       intent_type: intentType,
       metric: chosenMetric,
-      target_buildings: sortedGroups.map((g) => g[0]).slice(0, 3)
+      target_buildings: mentionedEntities.length ? mentionedEntities.slice(0, 3) : sortedGroups.map((g) => g[0]).slice(0, 3)
     },
     verified_result: {
       metric_name: chosenMetric.replace('_', ' ').toUpperCase(),
@@ -229,18 +339,18 @@ function computeClientVerifiedResult(question, records, datasetName) {
       summary_statement: summary,
       comparison_summary: `Top facility ${topName} represents ${((topVal / (totalVal || 1)) * 100).toFixed(1)}% of total observed volume`,
       caveats: [
-        `Computed deterministically across ${records.length} records in active dataset (${datasetName || 'campus_electricity.csv'})`,
-        '100% verified mathematical precision with zero hallucination risk'
+        `Calculated in the browser from ${activeRecords.length} selected records in ${datasetName || 'the active dataset'}.`,
+        'Generated text is a summary; use the values and supporting rows as the evidence.'
       ],
       chart: {
-        title: `${chosenMetric.replace('_', ' ').toUpperCase()} Distribution by ${groupKey.toUpperCase()}`,
+        title: `${chosenMetric.replace('_', ' ').toUpperCase()} Distribution by ${groupKey ? groupKey.toUpperCase() : 'RECORD'}`,
         chart_type: 'bar',
         data: chartData,
         series: [{ key: 'value', name: chosenMetric.replace('_', ' '), color: '#6d5bf5' }]
       },
-      supporting_records: records.slice(0, 10)
+      supporting_records: activeRecords.slice(0, 10)
     },
-    explanation: `${summary} This deterministic calculation is derived from ${records.length} timestamped telemetry points, verifying facility operational demands without synthetic projection.`,
+    explanation: `${summary} This deterministic calculation uses ${activeRecords.length} selected records from the active dataset.`,
     ai_provider: 'Instant Verified Analytics Engine',
     processing_time_ms: 12
   };
@@ -249,6 +359,7 @@ function computeClientVerifiedResult(question, records, datasetName) {
 export default function App() {
   const [activeView, setActiveView] = useState('dashboard');
   const [backendHealth, setBackendHealth] = useState(null);
+  const [backendDatasetSynced, setBackendDatasetSynced] = useState(false);
   const [datasetSummary, setDatasetSummary] = useState(null);
   const [allRecords, setAllRecords] = useState([]);
   const [previewRecords, setPreviewRecords] = useState([]);
@@ -347,16 +458,6 @@ export default function App() {
     return () => clearInterval(timer);
   }, [backendHealth]);
 
-  const defaultSummary = {
-    filename: 'campus_electricity.csv',
-    total_records: 360,
-    buildings: ['Athletics Complex', 'Engineering Hall', 'Main Library', 'North Dormitory', 'Science Center', 'Student Union'],
-    metric_columns: ['kwh_usage', 'cost_usd', 'peak_demand_kw', 'occupancy'],
-    primary_metric: 'kwh_usage',
-    total_kwh: 73828.73,
-    total_cost: 9846.63
-  };
-
   const showToast = (msg) => {
     setToastMsg(msg);
     setToastVisible(true);
@@ -381,18 +482,22 @@ export default function App() {
       try {
         const sum = await fetchDatasetSummary();
         setDatasetSummary(sum);
-        const samp = await fetchDatasetSample(500);
+        const samp = await fetchDatasetSample(5000);
         setAllRecords(samp.records || []);
         setPreviewRecords((samp.records || []).slice(0, 20));
+        setBackendDatasetSynced(true);
       } catch (err) {
         console.warn('Summary load error:', err);
+        setBackendHealth(null);
+        setBackendDatasetSynced(false);
       }
     } else {
+      setBackendDatasetSynced(false);
       // Seed rich default records if backend is warming up
       const defaultRecs = generateElectricityDataset();
       setAllRecords(defaultRecs);
       setPreviewRecords(defaultRecs.slice(0, 20));
-      setDatasetSummary(defaultSummary);
+      setDatasetSummary(makeClientSummary(defaultRecs, 'campus_electricity_sample.csv'));
     }
     setRetryingApi(false);
   };
@@ -412,7 +517,7 @@ export default function App() {
   };
 
   // Sample Datasets Switcher
-  const loadSampleDataset = (type) => {
+  const loadSampleDataset = async (type) => {
     let recs = [];
     let summary = {};
     if (type === 'water') {
@@ -453,8 +558,22 @@ export default function App() {
       showToast('Loaded Campus Infrastructure telemetry dataset (50 rows)');
     } else {
       recs = generateElectricityDataset();
-      summary = defaultSummary;
-      showToast('Restored bundled Electricity Usage dataset (360 rows)');
+      summary = { filename: 'campus_electricity_sample.csv' };
+      showToast(`Loaded Electricity Usage sample dataset (${recs.length} rows)`);
+    }
+    summary = { ...summary, ...makeClientSummary(recs, summary.filename) };
+    if (backendHealth) {
+      try {
+        const sampleFile = new File([recordsToCsv(recs)], summary.filename, { type: 'text/csv' });
+        const uploaded = await uploadDatasetFile(sampleFile);
+        summary = uploaded.summary;
+        const sample = await fetchDatasetSample(5000);
+        recs = sample.records || recs;
+        setBackendDatasetSynced(true);
+      } catch (error) {
+        setBackendDatasetSynced(false);
+        console.warn('Sample dataset could not be synced to the backend; using browser calculations:', error);
+      }
     }
     setAllRecords(recs);
     setPreviewRecords(recs.slice(0, 20));
@@ -471,11 +590,18 @@ export default function App() {
     setLoadingQuery(true);
     const trimmed = question.trim();
     try {
+      if (!backendHealth || !backendDatasetSynced) throw new Error('The active browser dataset is not synced to the API.');
       const resp = await submitQuery(trimmed);
       setQueryResponse(resp);
-      showToast('Verified query answered in ' + resp.processing_time_ms + 'ms');
+      showToast('Calculated query answered in ' + resp.processing_time_ms + 'ms');
     } catch (err) {
-      console.warn('Backend API query pending/offline, calculating locally with mathematical proof:', err);
+      if (String(err.message || '').includes('Dataset session expired')) setBackendHealth(null);
+      if (backendDatasetSynced && allRecords.length < (datasetSummary?.total_records || 0)) {
+        console.warn('Backend query failed and the browser only has a partial dataset:', err);
+        showToast('The API is unavailable and the local preview is incomplete; retry when the API is back.');
+        return;
+      }
+      console.warn('Using browser calculation fallback:', err);
       const localResult = computeClientVerifiedResult(trimmed, allRecords, datasetSummary?.filename);
       setQueryResponse(localResult);
       showToast(`Answered via instant verified engine (${localResult.processing_time_ms}ms)`);
@@ -487,6 +613,14 @@ export default function App() {
   // Process uploaded File (both file picker input & drag-and-drop)
   const processUploadedFile = async (file) => {
     if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      showToast('CSV files are limited to 25 MB.');
+      return;
+    }
+    if (!file.name.toLowerCase().endsWith('.csv')) {
+      showToast('Only CSV files are supported.');
+      return;
+    }
     try {
       // 1. Read raw text for File Inspector / download / copy
       const text = await file.text();
@@ -495,42 +629,23 @@ export default function App() {
       // 2. Attempt backend upload if connected
       try {
         const res = await uploadDatasetFile(file);
+        setBackendDatasetSynced(true);
         showToast(`✓ Uploaded ${file.name} (${res.summary.total_records} rows)`);
         setDatasetSummary(res.summary);
-        const samp = await fetchDatasetSample(500);
+        const samp = await fetchDatasetSample(5000);
         setAllRecords(samp.records || []);
         setPreviewRecords((samp.records || []).slice(0, 20));
         setQueryResponse(null);
         return;
       } catch (backendErr) {
+        setBackendDatasetSynced(false);
         console.warn('Backend upload unavailable, parsing locally in browser:', backendErr);
       }
 
-      // 3. Robust client-side fallback parsing
-      const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-      if (lines.length > 1) {
-        const headers = lines[0].split(',').map((h) => h.trim().replace(/^["']|["']$/g, ''));
-        const records = lines.slice(1, 1000).map((line) => {
-          const vals = line.split(',').map((v) => v.trim().replace(/^["']|["']$/g, ''));
-          const row = {};
-          headers.forEach((h, idx) => {
-            const val = vals[idx] ?? '';
-            const num = Number(val);
-            row[h] = !isNaN(num) && val !== '' ? num : val;
-          });
-          return row;
-        });
-        const buildings = Array.from(new Set(records.map((r) => r.building || r.facility || r.zone || r.location).filter(Boolean)));
-        const numCols = headers.filter((h) => typeof records[0]?.[h] === 'number');
-        const clientSummary = {
-          filename: file.name,
-          total_records: lines.length - 1,
-          buildings: buildings.length > 0 ? buildings : ['Campus Facility'],
-          metric_columns: numCols,
-          primary_metric: numCols[0] || 'kwh_usage',
-          total_kwh: records.reduce((acc, r) => acc + (Number(r[numCols[0]]) || 0), 0),
-          total_cost: records.reduce((acc, r) => acc + (Number(r['cost_usd'] || r['cost']) || 0), 0)
-        };
+      // 3. Parse the complete CSV locally if the backend is unavailable.
+      const records = parseCsv(text);
+      if (records.length > 0) {
+        const clientSummary = makeClientSummary(records, file.name);
         setAllRecords(records);
         setPreviewRecords(records.slice(0, 20));
         setDatasetSummary(clientSummary);
@@ -682,7 +797,7 @@ Total Spend: ${totalCostVal !== null ? `$${totalCostVal.toLocaleString()} USD` :
 Monitored ${groupKeyLabel}s (${uniqueEntities.length}): ${uniqueEntities.join(', ')}
 
 Key Finding: ${topFacility} recorded the highest ${selectedMetricLabel} (${facilityBarData[0]?.value.toLocaleString()} ${activeUnit}) and max peak surge was ${maxPeakItem.peak.toLocaleString()} ${activeUnit} (${maxPeakItem.name}).
-Verification: 100% of mathematical figures calculated deterministically by Python Pandas / local deterministic verified engine.`;
+Verification: Calculated from the active dataset using the available backend or browser engine.`;
     downloadFile('campus-resource-summary.txt', content, 'text/plain');
     showToast('Summary report downloaded successfully!');
   };
@@ -744,6 +859,7 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
   }, [availableNumericMetrics, selectedMetric]);
 
   const activeMetric = selectedMetric || availableNumericMetrics[0] || 'kwh_usage';
+  const activeMetricIsAverage = isAverageMetric(activeMetric);
   const selectedMetricLabel = activeMetric.replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase());
 
   // 4. Dynamic unit determination based on active metric
@@ -764,21 +880,22 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
   const facilityBarData = useMemo(() => {
     if (!allRecords || allRecords.length === 0) return [];
     const grouped = {};
-    const peaks = {};
     allRecords.forEach((r) => {
       const g = r[groupKey] || 'Unassigned';
       const val = Number(r[activeMetric]) || 0;
-      grouped[g] = (grouped[g] || 0) + val;
-      peaks[g] = Math.max(peaks[g] || 0, val);
+      if (!grouped[g]) grouped[g] = { sum: 0, count: 0, peak: val };
+      grouped[g].sum += val;
+      grouped[g].count += 1;
+      grouped[g].peak = Math.max(grouped[g].peak, val);
     });
     return Object.entries(grouped)
-      .map(([name, value]) => ({
+      .map(([name, item]) => ({
         name,
-        value: Number(value.toFixed(2)),
-        peak: Number((peaks[name] || 0).toFixed(2))
+        value: Number((activeMetricIsAverage ? item.sum / item.count : item.sum).toFixed(2)),
+        peak: Number(item.peak.toFixed(2))
       }))
       .sort((a, b) => b.value - a.value);
-  }, [allRecords, groupKey, activeMetric]);
+  }, [allRecords, groupKey, activeMetric, activeMetricIsAverage]);
 
   const uniqueEntities = useMemo(() => facilityBarData.map((f) => f.name), [facilityBarData]);
 
@@ -786,6 +903,13 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
   const totalVolume = useMemo(() => {
     return facilityBarData.reduce((acc, f) => acc + f.value, 0);
   }, [facilityBarData]);
+
+  const primaryKpi = useMemo(() => {
+    const values = allRecords.map((row) => Number(row[activeMetric])).filter(Number.isFinite);
+    if (!values.length) return 0;
+    const sum = values.reduce((total, value) => total + value, 0);
+    return activeMetricIsAverage ? sum / values.length : sum;
+  }, [allRecords, activeMetric, activeMetricIsAverage]);
 
   const maxPeakItem = useMemo(() => {
     if (facilityBarData.length === 0) return { name: 'None', peak: 0 };
@@ -826,12 +950,12 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
       const label = chunk[0]?.timestamp ? chunk[0].timestamp.slice(5, 10) : months[i % 12];
       slices.push({
         month: label,
-        [selectedMetricLabel]: Math.round(sumVal),
-        value: Math.round(sumVal)
+        [selectedMetricLabel]: Math.round(activeMetricIsAverage ? sumVal / chunk.length : sumVal),
+        value: Math.round(activeMetricIsAverage ? sumVal / chunk.length : sumVal)
       });
     }
     return slices;
-  }, [allRecords, activeMetric, selectedMetricLabel]);
+  }, [allRecords, activeMetric, selectedMetricLabel, activeMetricIsAverage]);
 
   const trendData = trendRange === '6m' ? dynamicTrendData.slice(Math.max(0, dynamicTrendData.length - 6)) : dynamicTrendData;
 
@@ -846,10 +970,12 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
     const top = facilityBarData[0];
     const topPct = totalVolume > 0 ? ((top.value / totalVolume) * 100).toFixed(1) : 0;
     return {
-      title: `${top.name} Demand Concentration Detected`,
-      desc: `${top.name} represents ${topPct}% of aggregate monitored ${activeMetric.replace(/_/g, ' ')} (${top.value.toLocaleString()} ${activeUnit}) with a recorded surge peak of ${top.peak.toLocaleString()} ${activeUnit}. Prioritize this facility for operational optimization.`
+      title: `${top.name} Highest ${activeMetricIsAverage ? 'Average' : 'Total'} Detected`,
+      desc: activeMetricIsAverage
+        ? `${top.name} has the highest average ${activeMetric.replace(/_/g, ' ')} (${top.value.toLocaleString()} ${activeUnit}) across the selected records.`
+        : `${top.name} represents ${topPct}% of aggregate ${activeMetric.replace(/_/g, ' ')} (${top.value.toLocaleString()} ${activeUnit}) and has a maximum reading of ${top.peak.toLocaleString()} ${activeUnit}.`
     };
-  }, [facilityBarData, totalVolume, activeMetric, activeUnit]);
+  }, [facilityBarData, totalVolume, activeMetric, activeUnit, activeMetricIsAverage]);
 
   // 10. Dynamic Questions based on the CSV
   const dynamicQuestions = useMemo(() => {
@@ -878,7 +1004,7 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
 
   const viewHeadings = {
     dashboard: [`${timeGreeting}, 👋`, "Here's what's happening across your campus today."],
-    upload: ['Upload & analyze campus data', 'Import CSV, Excel or JSON files to explore resource usage and community trends.'],
+    upload: ['Upload & analyze campus data', 'Import CSV files to explore resource usage and community trends.'],
     ask: ['Ask Campus AI ✳', 'Ask questions about datasets in natural language and inspect the reasoning trail.'],
     insights: ['Detailed insights', 'Explore patterns, comparisons and data-backed recommendations.'],
     reports: ['Reports & export', 'Summarize the dataset and share verified, auditable findings.']
@@ -992,16 +1118,16 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
                     </button>
                   </h5>
                   <div className="notif-item">
-                    <strong>⚡ Science Center Peak Surge</strong>
-                    <span>15,098 kW demand recorded at main chiller plant.</span>
+                    <strong>⚡ {maxPeakItem.name} Highest Reading</strong>
+                    <span>{maxPeakItem.peak.toLocaleString()} {activeUnit} highest observed {selectedMetricLabel}.</span>
                   </div>
                   <div className="notif-item">
-                    <strong>💧 Water Meter Telemetry</strong>
-                    <span>Normal baseline observed across student residential halls.</span>
+                    <strong>Active Dataset Coverage</strong>
+                    <span>{allRecords.length} rows across {uniqueEntities.length} monitored locations.</span>
                   </div>
                   <div className="notif-item">
-                    <strong>✓ 100% Deterministic Proof</strong>
-                    <span>Pandas arithmetic engine audit verified with zero error rate.</span>
+                    <strong>✓ Calculated Summary</strong>
+                    <span>{backendDatasetSynced ? 'The active dataset is synced to backend analytics.' : 'Using the browser calculation fallback.'}</span>
                   </div>
                 </div>
               )}
@@ -1159,14 +1285,14 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
           <div className="metrics">
             <div className="metric">
               <div className="mtop">
-                <span className="mlabel">TOTAL {selectedMetricLabel.toUpperCase()}</span>
+                <span className="mlabel">{activeMetricIsAverage ? 'AVERAGE' : 'TOTAL'} {selectedMetricLabel.toUpperCase()}</span>
                 <span className="mico pbg">⚡</span>
               </div>
               <div className="mvalue">
-                {totalVolume.toLocaleString(undefined, { maximumFractionDigits: 1 })} <span style={{ fontSize: '13px' }}>{activeUnit}</span>
+                {primaryKpi.toLocaleString(undefined, { maximumFractionDigits: 1 })} <span style={{ fontSize: '13px' }}>{activeUnit}</span>
               </div>
               <div className="mfoot">
-                <span className="up">✓ 100% Verified</span> across active CSV
+                <span className="up">Calculated</span> from the active CSV
               </div>
             </div>
 
@@ -1175,7 +1301,7 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
                 <span className="mlabel">MONITORED {groupKeyLabel.toUpperCase()}S</span>
                 <span className="mico bbg">▦</span>
               </div>
-              <div className="mvalue">{uniqueEntities.length || datasetSummary?.buildings?.length || 6}</div>
+              <div className="mvalue">{datasetSummary?.buildings?.length ?? uniqueEntities.length}</div>
               <div className="mfoot">
                 <span className="up">{allRecords.length} records</span> in active dataset
               </div>
@@ -1189,7 +1315,7 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
               <div className="mvalue">
                 {totalCostVal !== null
                   ? `$${totalCostVal.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
-                  : `${(totalVolume / (allRecords.length || 1)).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${activeUnit}`}
+                  : `${primaryKpi.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${activeUnit}`}
               </div>
               <div className="mfoot">
                 <span className="up">↗ Normalized</span> telemetry metric
@@ -1198,7 +1324,7 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
 
             <div className="metric">
               <div className="mtop">
-                <span className="mlabel">CRITICAL PEAK SURGE</span>
+                <span className="mlabel">MAXIMUM {selectedMetricLabel.toUpperCase()} READING</span>
                 <span className="mico obg">♧</span>
               </div>
               <div className="mvalue">
@@ -1427,7 +1553,7 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
           <div className="sectionhead">
             <div>
               <h3>Upload & analyze campus data</h3>
-              <p>Import CSV, Excel or JSON files to explore resource usage and community trends.</p>
+              <p>Import CSV files to explore resource usage and community trends.</p>
             </div>
           </div>
 
@@ -1527,14 +1653,14 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
             >
               <div className="dropicon">{isDragging ? '📂' : '⇧'}</div>
               <h4>{isDragging ? 'Drop file to upload instantly' : 'Drag & drop your file here'}</h4>
-              <p>CSV, XLSX or JSON · Auto-normalizes timestamps, building names, and metrics</p>
+              <p>CSV · Auto-normalizes timestamps, building names, and metrics</p>
               <label className="filebutton">
                 Choose File
-                <input type="file" accept=".csv,.xlsx,.xls,.json" onChange={handleFileUpload} />
+                <input type="file" accept=".csv,text/csv" onChange={handleFileUpload} />
               </label>
               <div className="filemsg">
                 Active dataset: <strong>{datasetSummary?.filename || 'campus_electricity.csv'}</strong> (
-                {allRecords.length || datasetSummary?.total_records || 360} rows across {datasetSummary?.buildings?.length || uniqueEntities.length || 6} facilities)
+                {datasetSummary?.total_records ?? allRecords.length} rows across {datasetSummary?.buildings?.length ?? uniqueEntities.length} facilities)
               </div>
             </div>
 
@@ -1607,8 +1733,8 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
               <div className="resource">
                 <div className="ric" style={{ background: '#fff0db', color: '#e89b30' }}>!</div>
                 <div>
-                  <div className="rname">Privacy and air-gapped security</div>
-                  <div className="rmeta">Data remains strictly local; zero confidential facility data is sent to external clouds.</div>
+                  <div className="rname">Dataset storage and privacy</div>
+                  <div className="rmeta">{backendDatasetSynced ? 'Uploaded CSV data is held in backend memory for up to six hours and is not saved to disk.' : 'This active dataset is in this browser; it is not synced to the backend.'}</div>
                 </div>
                 <span className="pill warn">Important</span>
               </div>
@@ -1713,8 +1839,8 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
               <div className="rec">
                 <div className="ricon">2</div>
                 <div>
-                  <b>Deterministic Python Math</b>
-                  <p>Pandas calculates 100% of arithmetic, sums, averages, and rankings in memory.</p>
+                  <b>Deterministic Calculations</b>
+                  <p>The backend uses Pandas; the offline fallback calculates from the records loaded in this browser.</p>
                 </div>
               </div>
 
@@ -1802,22 +1928,22 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
 
             <div className="metric">
               <div className="mtop">
-                <span className="mlabel">CRITICAL PEAK SURGE</span>
+                <span className="mlabel">MAXIMUM {selectedMetricLabel.toUpperCase()} READING</span>
                 <span className="mico tbg">♧</span>
               </div>
               <div className="mvalue" style={{ fontSize: '18px' }}>
                 {maxPeakItem.peak.toLocaleString()} {activeUnit}
               </div>
-              <div className="mfoot">{maxPeakItem.name} surge peak</div>
+              <div className="mfoot">Highest observed value at {maxPeakItem.name}</div>
             </div>
 
             <div className="metric">
               <div className="mtop">
-                <span className="mlabel">TOTAL MONITORED VOLUME</span>
+                <span className="mlabel">{activeMetricIsAverage ? 'AVERAGE' : 'TOTAL'} MONITORED {selectedMetricLabel.toUpperCase()}</span>
                 <span className="mico pbg">▥</span>
               </div>
               <div className="mvalue" style={{ fontSize: '18px' }}>
-                {totalVolume.toLocaleString(undefined, { maximumFractionDigits: 1 })} {activeUnit}
+                {primaryKpi.toLocaleString(undefined, { maximumFractionDigits: 1 })} {activeUnit}
               </div>
               <div className="mfoot">
                 {totalCostVal !== null ? `$${totalCostVal.toLocaleString()} cost` : `${allRecords.length} records active`}
@@ -1826,11 +1952,11 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
 
             <div className="metric">
               <div className="mtop">
-                <span className="mlabel">DATA VERIFICATION ACCURACY</span>
+                <span className="mlabel">CALCULATION ENGINE</span>
                 <span className="mico bbg">✓</span>
               </div>
-              <div className="mvalue" style={{ fontSize: '18px' }}>100%</div>
-              <div className="mfoot">Deterministic Pandas proof</div>
+              <div className="mvalue" style={{ fontSize: '18px' }}>{backendDatasetSynced ? 'Pandas API' : 'Browser'}</div>
+              <div className="mfoot">Deterministic calculation method</div>
             </div>
           </div>
 
@@ -1841,7 +1967,7 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
                   <h4>
                     {insightTab === 'trends' ? 'Chronological monthly load curves' :
                      insightTab === 'comparison' ? `Comparison by ${groupKeyLabel}` :
-                     insightTab === 'recommendations' ? 'Peak surge reduction potential' : `${groupKeyLabel} consumption breakdown`}
+                     insightTab === 'recommendations' ? `Recommendations for ${selectedMetricLabel}` : `${groupKeyLabel} ${selectedMetricLabel} breakdown`}
                   </h4>
                   <p>
                     {insightTab === 'trends' ? `Aggregated across sequential intervals (${selectedMetricLabel})` :
@@ -1931,7 +2057,7 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
             <div className="chead">
               <div>
                 <h4>Evidence-first recommendations</h4>
-                <p>Validated against raw 360 meter intervals before acting.</p>
+                <p>Based on {allRecords.length} records in the active dataset.</p>
               </div>
             </div>
 
@@ -1941,16 +2067,16 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
                 style={{ cursor: 'pointer' }}
                 onClick={() => {
                   setActiveView('ask');
-                  const q = 'How can we reduce after-hours peak demand for Science Center?';
+                  const q = `How can we reduce the highest observed ${selectedMetricLabel} for ${maxPeakItem.name}?`;
                   setAskInput(q);
                   runQuery(q);
                 }}
-                title="Click to run AI audit on Science Center"
+                title={`Analyze the highest observed value for ${maxPeakItem.name}`}
               >
                 <div className="ricon">↗</div>
                 <div style={{ flex: 1 }}>
-                  <b>Audit Science Center after-hours demand</b>
-                  <p>Identified as responsible for 15,098 kW peak. Stagger chiller cycles to prevent ratchet fees.</p>
+                  <b>Review {maxPeakItem.name} highest reading</b>
+                  <p>{maxPeakItem.name} has the highest observed {selectedMetricLabel} value ({maxPeakItem.peak.toLocaleString()} {activeUnit}). Review operating schedules for possible savings.</p>
                 </div>
                 <button className="textbtn" style={{ fontSize: '11px', whiteSpace: 'nowrap' }}>
                   Analyze with AI ↗
@@ -1962,16 +2088,18 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
                 style={{ cursor: 'pointer' }}
                 onClick={() => {
                   setActiveView('ask');
-                  const q = 'Compare weekday vs weekend baseline power consumption for Engineering Hall';
+                  const firstLocation = facilityBarData[0]?.name || 'the leading location';
+                  const secondLocation = facilityBarData[1]?.name || 'the next location';
+                  const q = `Compare ${firstLocation} and ${secondLocation} ${selectedMetricLabel}`;
                   setAskInput(q);
                   runQuery(q);
                 }}
-                title="Click to run AI baseline check on Engineering Hall"
+                title={`Compare ${facilityBarData[0]?.name || 'the leading location'} with ${facilityBarData[1]?.name || 'the next location'}`}
               >
                 <div className="ricon">♧</div>
                 <div style={{ flex: 1 }}>
-                  <b>Engineering Hall baseline check</b>
-                  <p>Consistently accounts for 15.6 MWh. Compare occupancy against schedule to reduce weekend draw.</p>
+                  <b>Compare leading locations</b>
+                  <p>{facilityBarData[1]?.name || 'The next highest location'} has {facilityBarData[1]?.value.toLocaleString() || '0'} {activeUnit} recorded. Compare its operating schedule with actual demand.</p>
                 </div>
                 <button className="textbtn" style={{ fontSize: '11px', whiteSpace: 'nowrap' }}>
                   Analyze with AI ↗
@@ -2004,20 +2132,20 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
 
             <div className="metric">
               <div className="mlabel">{groupKeyLabel.toUpperCase()}S MONITORED</div>
-              <div className="mvalue">{uniqueEntities.length || datasetSummary?.buildings?.length || 6}</div>
+              <div className="mvalue">{datasetSummary?.buildings?.length ?? uniqueEntities.length}</div>
               <div className="mfoot">Distinct monitored entities</div>
             </div>
 
             <div className="metric">
               <div className="mlabel">PRIMARY METRIC</div>
               <div className="mvalue" style={{ fontSize: '18px' }}>{selectedMetricLabel}</div>
-              <div className="mfoot">{totalVolume.toLocaleString()} {activeUnit} recorded</div>
+              <div className="mfoot">{primaryKpi.toLocaleString()} {activeUnit} {activeMetricIsAverage ? 'average' : 'recorded'}</div>
             </div>
 
             <div className="metric">
-              <div className="mlabel">MATHEMATICAL ERROR RATE</div>
-              <div className="mvalue">0.00%</div>
-              <div className="mfoot">100% Pandas verified</div>
+              <div className="mlabel">CALCULATION ENGINE</div>
+              <div className="mvalue" style={{ fontSize: '18px' }}>{backendDatasetSynced ? 'Pandas API' : 'Browser fallback'}</div>
+              <div className="mfoot">Results are computed from the active dataset</div>
             </div>
           </div>
 
@@ -2054,8 +2182,8 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
               <div className="rec">
                 <div className="ricon">1</div>
                 <div>
-                  <b>Review {facilityBarData[0]?.name || 'top facility'} peak cycles</b>
-                  <p>Responsible for {maxPeakItem.peak.toLocaleString()} {activeUnit} peak surge. Stagger equipment cycles to avoid demand charges.</p>
+                  <b>Review highest readings at {facilityBarData[0]?.name || 'the top location'}</b>
+                  <p>The maximum observed {selectedMetricLabel} is {maxPeakItem.peak.toLocaleString()} {activeUnit}. Review operating schedules and records for possible improvements.</p>
                 </div>
               </div>
 
@@ -2063,7 +2191,7 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
                 <div className="ricon">2</div>
                 <div>
                   <b>Inspect baseline schedules for {facilityBarData[1]?.name || 'secondary facility'}</b>
-                  <p>Accounts for {facilityBarData[1]?.value.toLocaleString() || '15.6k'} {activeUnit}. Compare weekend baseline draw against schedules.</p>
+                  <p>Accounts for {facilityBarData[1]?.value.toLocaleString() || '0'} {activeUnit}. Compare the observed baseline against schedules.</p>
                 </div>
               </div>
 
@@ -2081,7 +2209,7 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
             <div className="chead">
               <div>
                 <h4>{groupKeyLabel} Resource Summary Table</h4>
-                <p>Telemetry metrics verified by deterministic analytics ({datasetSummary?.filename || 'campus_electricity.csv'})</p>
+                <p>Calculated from the active dataset ({datasetSummary?.filename || 'campus_electricity.csv'})</p>
               </div>
               <button className="textbtn" onClick={handleExportCsv}>
                 Export CSV ↓
@@ -2094,7 +2222,7 @@ Verification: 100% of mathematical figures calculated deterministically by Pytho
                   <th>{groupKeyLabel}</th>
                   <th>Primary Metric</th>
                   <th>Total Reading</th>
-                  <th>Peak Surge</th>
+                  <th>Maximum Reading</th>
                   <th>Status</th>
                 </tr>
               </thead>

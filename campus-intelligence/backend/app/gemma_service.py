@@ -300,7 +300,7 @@ class GemmaService:
             )
         else:
             return (
-                f"The uploaded dataset reports a verified total of {result.formatted_value} {result.unit}. "
+                f"The uploaded dataset reports a verified result of {result.formatted_value} {result.unit}. "
                 f"{result.summary_statement}"
             )
 
