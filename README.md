@@ -237,7 +237,7 @@ curl -X POST "http://localhost:8000/api/query" \
 | `VITE_API_BASE_URL` | `/api` | Base API URL prefix or full remote URL (e.g., Render URL) |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Address of local Ollama runtime |
 | `OLLAMA_MODEL` | `gemma4:e2b` | Gemma model tag in Ollama |
-| `OLLAMA_TIMEOUT` | `4.0` | Timeout in seconds before AI fallback to rule engine |
+| `OLLAMA_TIMEOUT` | `30.0` | Timeout in seconds before AI fallback to rule engine |
 | `CORS_ORIGINS` | `http://localhost:5173,...` | Allowed CORS origins for web client |
 | `PORT` | `8000` | Port for the FastAPI server |
 

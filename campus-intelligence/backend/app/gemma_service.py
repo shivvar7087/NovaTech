@@ -23,7 +23,7 @@ OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip(
 OLLAMA_API_URL = f"{OLLAMA_BASE_URL}/api/chat"
 OLLAMA_TAGS_URL = f"{OLLAMA_BASE_URL}/api/tags"
 DEFAULT_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:e2b")
-OLLAMA_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT", "4.0"))
+OLLAMA_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT", "30.0"))
 
 class GemmaService:
     def __init__(self, model_name: str = DEFAULT_MODEL):
@@ -77,6 +77,8 @@ class GemmaService:
                     f"Available campus buildings: {json.dumps(available_buildings)}\n\n"
                     f"Available numeric dataset fields (choose the best matching field): {json.dumps(available_metrics)}\n"
                     f"Use this default field when the question does not name a metric: {primary_metric}.\n\n"
+                    "Only include a building in target_buildings when the user explicitly names it. "
+                    "For campus-wide rankings or questions asking which building is highest/lowest, leave target_buildings empty.\n"
                     "Respond ONLY with a JSON object adhering to this schema:\n"
                     "{\n"
                     '  "intent_type": "total" | "average" | "ranking" | "comparison" | "timeseries" | "general",\n'
@@ -94,7 +96,8 @@ class GemmaService:
                         {"role": "user", "content": question}
                     ],
                     "stream": False,
-                    "format": "json"
+                    "format": "json",
+                    "think": False
                 }
 
                 req = urllib.request.Request(
@@ -112,16 +115,20 @@ class GemmaService:
                     valid_targets = []
                     for b in parsed.get("target_buildings", []):
                         for real_b in available_buildings:
-                            if b.lower() in real_b.lower() or real_b.lower() in b.lower():
+                            if (b.lower() in real_b.lower() or real_b.lower() in b.lower()) and real_b.lower() in question.lower():
                                 if real_b not in valid_targets:
                                     valid_targets.append(real_b)
 
+                    valid_intents = {"total", "average", "ranking", "comparison", "timeseries", "general"}
+                    valid_charts = {"bar", "line", "area", "pie"}
+                    valid_time_frames = {"weekend", "weekday", "peak", "off-peak", None}
+
                     return ParsedIntent(
-                        intent_type=parsed.get("intent_type", "total"),
+                        intent_type=parsed.get("intent_type") if parsed.get("intent_type") in valid_intents else "total",
                         metric=parsed.get("metric") if parsed.get("metric") in available_metrics else primary_metric,
                         target_buildings=valid_targets,
-                        time_frame=parsed.get("time_frame"),
-                        chart_type=parsed.get("chart_type", "bar")
+                        time_frame=parsed.get("time_frame") if parsed.get("time_frame") in valid_time_frames else None,
+                        chart_type=parsed.get("chart_type") if parsed.get("chart_type") in valid_charts else "bar"
                     ), f"Ollama ({self.model_name})"
             except Exception as e:
                 print(f"Ollama interpretation fallback due to: {e}")
@@ -160,7 +167,8 @@ class GemmaService:
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": prompt}
                     ],
-                    "stream": False
+                    "stream": False,
+                    "think": False
                 }
 
                 req = urllib.request.Request(
