@@ -45,7 +45,7 @@
   </g>
 
   <!-- Title & Subtitle -->
-  <text x="150" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="28" font-weight="800" fill="url(#titleGradient)">Campus Resource Intelligence Assistant</text>
+  <text x="150" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="28" font-weight="800" fill="url(#titleGradient)">Resource IQ Intelligence Platform</text>
   <text x="150" y="102" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#94a3b8">Interactive Web Intelligence with Gemma 4, Verified Pandas Numerical Analysis &amp; Recharts</text>
 
   <!-- Key Architecture Guarantee Banner -->

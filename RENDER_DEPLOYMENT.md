@@ -1,4 +1,4 @@
-# Deploying the Campus Resource Intelligence Assistant
+# Deploying the Resource IQ Intelligence Platform
 
 You can deploy this application in one of two ways:
 

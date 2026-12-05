@@ -1,4 +1,4 @@
-# Netlify Configuration for Campus Resource Intelligence Frontend
+# Netlify Configuration for Resource IQ Intelligence Platform Frontend
 [build]
   base = "campus-intelligence/frontend"
   command = "npm run build"

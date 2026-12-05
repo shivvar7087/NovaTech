@@ -71,7 +71,7 @@ class GemmaService:
         if self.is_ollama_available():
             try:
                 system_prompt = (
-                    "You are the Campus Resource Intelligence Query Parser for arbitrary campus resource CSV datasets.\n"
+                    "You are the Resource IQ Intelligence Platform query parser for arbitrary campus resource CSV datasets.\n"
                     "Your job is ONLY to extract the user's intent, target entities, and parameters from their question.\n"
                     "DO NOT compute or invent numbers. Python will perform all calculations.\n\n"
                     f"Available campus buildings: {json.dumps(available_buildings)}\n\n"

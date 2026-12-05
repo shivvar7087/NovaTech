@@ -787,7 +787,7 @@ export default function App() {
   // Export handlers
   const handleExportSummary = () => {
     const topFacility = facilityBarData[0]?.name || 'Top Facility';
-    const content = `Campus Resource Intelligence Platform — Executive Summary
+    const content = `Resource IQ Intelligence Platform — Executive Summary
 Generated: ${new Date().toLocaleString()}
 Active Dataset: ${datasetSummary?.filename || 'campus_electricity.csv'}
 Total Records: ${allRecords.length || datasetSummary?.total_records || 360}
@@ -1020,7 +1020,7 @@ Verification: Calculated from the active dataset using the available backend or 
         <div className="brand">
           <div className="logo">▥</div>
           <div>
-            <b>Campus Resource</b>
+            <b>Resource IQ</b>
             <small>Intelligence Platform</small>
           </div>
         </div>
@@ -2258,9 +2258,9 @@ Verification: Calculated from the active dataset using the available backend or 
         {/* Footer */}
         <footer className="footer">
           <span>
-            © 2026 <strong>Campus Resource Intelligence Platform</strong>
+            © 2026 <strong>Resource IQ Intelligence Platform</strong>
           </span>
-          <span><strong>Build By NovaTech(Shiv anuj,Sachin,Dhiraj,Avika) </strong> </span>
+          <span><strong>Build By NovaTech(Shiv anuj,Sachin,Avika) </strong> </span>
           <span>
             Modern UI · Responsive layout · Data-driven decisions
           </span>

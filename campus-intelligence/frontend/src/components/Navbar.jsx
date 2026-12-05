@@ -9,7 +9,7 @@ export default function Navbar({ backendHealth, datasetSummary, theme = 'dark', 
       <div className="navbar-brand">
         <span className="logo-icon">⚡</span>
         <div>
-          <h1>Campus Resource Intelligence</h1>
+          <h1>Resource IQ Intelligence Platform</h1>
           <span>React + FastAPI + Pandas + Gemma 4</span>
         </div>
       </div>

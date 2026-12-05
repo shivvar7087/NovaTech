@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Campus Resource Intelligence Platform Banner" width="100%" />
+  <img src="assets/banner.svg" alt="Resource IQ Intelligence Platform Banner" width="100%" />
 </p>
 
-# Campus Resource Intelligence Platform (CampusIQ)
+# Resource IQ Intelligence Platform
 
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110.0-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![React](https://img.shields.io/badge/React-18.2-61DAFB.svg?logo=react&logoColor=black)](https://react.dev)
@@ -12,7 +12,7 @@
 [![Gemma](https://img.shields.io/badge/Model-Gemma_4-4285F4.svg?logo=google&logoColor=white)](https://ai.google.dev/gemma)
 [![Render](https://img.shields.io/badge/Deployed-Render-46E3B7.svg?logo=render&logoColor=white)](https://render.com)
 
-**Campus Resource Intelligence Platform** is an enterprise-grade AI analytics and facility intelligence dashboard designed to turn raw campus resource telemetry into actionable, evidence-backed operational decisions. 
+**Resource IQ Intelligence Platform** is an enterprise-grade AI analytics and facility intelligence dashboard designed to turn raw campus resource telemetry into actionable, evidence-backed operational decisions. 
 
 It pairs a React 18 interface with a FastAPI backend, deterministic Pandas calculations, and optional Google **Gemma 4** question interpretation via Ollama.
 
@@ -45,7 +45,7 @@ It pairs a React 18 interface with a FastAPI backend, deterministic Pandas calcu
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                       CampusIQ Modern React Frontend                        │
+│                    Resource IQ Modern React Frontend                       │
 │             (DM Sans & Manrope · Light/Dark Mode · Recharts · Vite)          │
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                        │
@@ -99,7 +99,7 @@ NovaTech/
 │       │   ├── services/
 │       │   │   └── api.js              # Browser API client with dynamic host override
 │       │   ├── App.jsx                 # 5 interactive views & reactive CSV engine
-│       │   ├── index.css               # Complete CampusIQ CSS design system
+│       │   ├── index.css               # Complete Resource IQ CSS design system
 │       │   └── main.jsx                # React root mount
 │       ├── index.html                  # HTML entrypoint with Google Fonts
 │       ├── vite.config.js              # Vite configuration and /api proxy

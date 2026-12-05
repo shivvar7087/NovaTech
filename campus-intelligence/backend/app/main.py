@@ -27,7 +27,7 @@ from app.routes import router
 from app.data_loader import data_loader
 
 app = FastAPI(
-    title="Campus Resource Intelligence Assistant API",
+    title="Resource IQ Intelligence Platform API",
     description="Backend API powered by Python, Pandas, and Gemma 4 for campus electricity intelligence.",
     version="1.0.0"
 )
@@ -72,7 +72,7 @@ async def startup_event():
     success = data_loader.load_default()
     summary = data_loader.get_summary()
     print("=" * 60)
-    print("🚀 Campus Resource Intelligence Assistant API Started")
+    print("🚀 Resource IQ Intelligence Platform API Started")
     print(f"📊 Dataset Loaded: {summary.filename} ({summary.total_records} rows)")
     print(f"🏢 Buildings: {', '.join(summary.buildings)}")
     print("=" * 60)
@@ -138,7 +138,7 @@ else:
     @app.get("/")
     async def root():
         return {
-            "app": "Campus Resource Intelligence Assistant",
+            "app": "Resource IQ Intelligence Platform",
             "version": "1.0.0",
             "docs_url": "/docs",
             "health_check": "/api/health"
